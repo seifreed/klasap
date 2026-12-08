@@ -52,18 +52,18 @@ The generic `request` operation also accepts other documented or tenant-specific
 
 ## Installation
 
+### From PyPI (Recommended)
+
+```bash
+python -m pip install kl-asap
+```
+
 ### From Source
 
 ```bash
 git clone https://github.com/seifreed/klasap.git
 cd klasap
 python -m pip install .
-```
-
-After the first release is published, install it from PyPI with:
-
-```bash
-python -m pip install kl-asap
 ```
 
 ---
