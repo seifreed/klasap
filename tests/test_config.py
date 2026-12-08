@@ -1,6 +1,8 @@
 import json
 import os
+import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,6 +13,27 @@ def write_config(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
     if os.name == "posix":
         path.chmod(0o600)
+
+
+def mock_config_file_mode(monkeypatch, config_path: Path, mode: int) -> set[int]:
+    open_file = os.open
+    file_stat = os.fstat
+    config_descriptors: set[int] = set()
+
+    def open_config(path, flags, *args):
+        descriptor = open_file(path, flags, *args)
+        if os.fspath(path) == os.fspath(config_path):
+            config_descriptors.add(descriptor)
+        return descriptor
+
+    def stat_config(descriptor):
+        if descriptor in config_descriptors:
+            return SimpleNamespace(st_mode=mode)
+        return file_stat(descriptor)
+
+    monkeypatch.setattr("kl_asap.config.os.open", open_config)
+    monkeypatch.setattr("kl_asap.config.os.fstat", stat_config)
+    return config_descriptors
 
 
 def test_environment_overrides_user_config(tmp_path, monkeypatch) -> None:
@@ -179,6 +202,66 @@ def test_rejects_config_path_that_is_a_directory(tmp_path, monkeypatch) -> None:
 
     with pytest.raises(ValueError, match="Cannot read ASAP configuration file"):
         load_config(tmp_path)
+
+
+def test_rejects_config_symlink_before_open_on_all_platforms(
+    tmp_path, monkeypatch
+) -> None:
+    config_path = tmp_path / "config.json"
+    write_config(
+        config_path,
+        json.dumps({"url": "https://example.test", "api_key": "test-key"}),
+    )
+    monkeypatch.setattr(Path, "is_symlink", lambda path: path == config_path)
+    monkeypatch.delenv("KL_ASAP_URL", raising=False)
+    monkeypatch.delenv("KL_ASAP", raising=False)
+
+    with pytest.raises(ValueError, match="Cannot read ASAP configuration file"):
+        load_config(config_path)
+
+
+def test_rejects_non_regular_config_descriptor_and_closes_it(
+    tmp_path, monkeypatch
+) -> None:
+    config_path = tmp_path / "config.json"
+    write_config(
+        config_path,
+        json.dumps({"url": "https://example.test", "api_key": "test-key"}),
+    )
+    config_descriptors = mock_config_file_mode(monkeypatch, config_path, stat.S_IFDIR)
+    closed_descriptors = []
+    close_descriptor = os.close
+
+    def close_and_record(descriptor):
+        if descriptor in config_descriptors:
+            closed_descriptors.append(descriptor)
+        close_descriptor(descriptor)
+
+    monkeypatch.setattr("kl_asap.config.os.close", close_and_record)
+    monkeypatch.delenv("KL_ASAP_URL", raising=False)
+    monkeypatch.delenv("KL_ASAP", raising=False)
+
+    with pytest.raises(ValueError, match="Cannot read ASAP configuration file"):
+        load_config(config_path)
+
+    assert len(closed_descriptors) == 1
+
+
+def test_rejects_insecure_permissions_when_posix_check_is_exercised(
+    tmp_path, monkeypatch
+) -> None:
+    config_path = tmp_path / "config.json"
+    write_config(
+        config_path,
+        json.dumps({"url": "https://example.test", "api_key": "test-key"}),
+    )
+    mock_config_file_mode(monkeypatch, config_path, stat.S_IFREG | 0o644)
+    monkeypatch.setattr("kl_asap.config.os.name", "posix")
+    monkeypatch.delenv("KL_ASAP_URL", raising=False)
+    monkeypatch.delenv("KL_ASAP", raising=False)
+
+    with pytest.raises(ValueError, match="Cannot read ASAP configuration file"):
+        load_config(config_path)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX symbolic link behavior")
