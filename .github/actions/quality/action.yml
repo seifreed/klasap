@@ -1,0 +1,25 @@
+---
+name: Quality checks
+description: Install the project and run its static checks and test suite.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.15"
+    - run: python -m pip install --upgrade pip
+      shell: bash
+    - run: python -m pip install -e ".[dev]"
+      shell: bash
+    - run: ruff check .
+      shell: bash
+    - run: black --check .
+      shell: bash
+    - run: mypy src
+      shell: bash
+    - run: bandit -r src
+      shell: bash
+    - run: pytest
+      shell: bash
+    - run: pip-audit
+      shell: bash
